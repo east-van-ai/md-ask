@@ -1,0 +1,27 @@
+[project]
+name = "md-ask"
+version = "0.1.0"
+description = "Ask a Markdown file a question, on a small local model"
+readme = "README.md"
+authors = [
+    { name = "Go Nakamaru" }
+]
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "md-outline>=0.2.0",
+]
+
+[project.scripts]
+md-ask = "md_ask.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "ruff==0.16.0",
+]
