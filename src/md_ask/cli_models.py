@@ -19,7 +19,7 @@ the box. If Ollama runs somewhere else, set OLLAMA_HOST, the same variable
 Ollama's own command reads.
 """
 
-from . import ollama, settings
+from . import settings, tools
 from .errors import ReadinessError
 
 HELP = "see Ollama's models, and pick the one to ask"
@@ -37,7 +37,7 @@ def on_this_machine():
     pulled, or a broken settings file each become a line in the listing.
     """
     try:
-        names = ollama.list_models()
+        names = tools.list_models()
     except ReadinessError as state:
         return f"{HEADING}\n  {state}"
     if not names:
@@ -56,7 +56,7 @@ def on_this_machine():
 def run(parsed):
     """Check the model --set names against Ollama, then save it as the choice."""
     model = parsed.model
-    names = ollama.list_models()
+    names = tools.list_models()
     # Ollama reads a name with no tag as NAME:latest, and so does md-ask.
     if model not in names and f"{model}:latest" in names:
         model = f"{model}:latest"

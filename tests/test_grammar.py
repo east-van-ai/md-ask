@@ -5,15 +5,12 @@ means something else, so nothing fails on its own when the shape moves. That
 is what this file is for.
 """
 
+import re
+
 import pytest
 
 from md_ask import args, cli, cli_models, cli_search
 from md_ask.cli import EXIT_ARGPARSE, EXIT_ERROR, EXIT_OK
-
-#: The commands that answer their bare word with a page, and how to build it.
-PAGES = {
-    "search": (cli_search, args.add_search),
-}
 
 #: Every command with the add_* function that builds its subparser.
 SUBPARSERS = {
@@ -45,14 +42,33 @@ def test_bare_tool_prints_banner_then_help(run):
     assert err == ""
 
 
-@pytest.mark.parametrize("word", sorted(PAGES))
-def test_bare_word_prints_its_page(run, word):
-    """A bare command word that takes arguments prints its docstring, then its help."""
-    _module, add = PAGES[word]
-    code, out, err = run(word)
+def test_bare_search_prints_its_page_then_the_commands(run, unreached):
+    """Bare search prints its docstring and its help, then each minimum and what it found."""
+    code, out, err = run("search")
     assert code == EXIT_OK
-    assert out.startswith(f"        md-ask -- {word}\n")
-    assert out.rstrip().endswith(args.command_help(add).rstrip())
+    assert out.startswith("        md-ask -- search\n")
+    help_text = args.command_help(args.add_search).rstrip()
+    assert f"{help_text}\n\nneeds on PATH:\n" in out
+    listing = out.split("needs on PATH:\n")[1].splitlines()
+    assert len(listing) == 3
+    for line, name in zip(listing, ("md-outline", "md-lines", "ollama-turn")):
+        assert re.fullmatch(rf"  {name} [\d.]+ or later +found \d+\.\d+\.\d+", line)
+    assert err == ""
+
+
+def test_bare_search_lists_what_is_wrong(run, unreached, stub):
+    """A command too old or missing is a line on the page, and the page still exits 0."""
+    stub("md-outline", "md-outline 0.2.1")
+    stub("md-lines", None)
+    stub("ollama-turn", "ollama-turn 0.1.0")
+    code, out, err = run("search")
+    assert code == EXIT_OK
+    assert out.endswith(
+        "needs on PATH:\n"
+        "  md-outline 0.2.2 or later   found 0.2.1, too old\n"
+        "  md-lines 0.1.1 or later     not on PATH\n"
+        "  ollama-turn 0.1.0 or later  found 0.1.0\n"
+    )
     assert err == ""
 
 

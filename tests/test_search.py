@@ -2,13 +2,14 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 
-from md_ask import cli_search, settings
-from md_ask import ollama as ollama_api
+from md_ask import cli_search, settings, tools
 from md_ask.cli import EXIT_ERROR, EXIT_OK
+from md_ask.errors import ReadinessError, RuntimeFailure
 
 DOC = """\
 # Guide
@@ -84,6 +85,28 @@ def test_answer_request_carries_exactly_the_lines(run, ready, doc):
     assert "Type the command." not in prompt
 
 
+def test_both_bodies_are_the_probes(run, ready, doc):
+    """Ollama gets the body md-ask sent before ollama-turn, key for key."""
+    ready.replies = [pick(5, 8), "ok"]
+    run("search", doc, "How do I install it?")
+    first, second = ready.chats
+    assert first == {
+        "model": "granite4:3b",
+        "messages": first["messages"],
+        "stream": False,
+        "options": {"temperature": 0},
+        "format": cli_search.RANGE,
+    }
+    assert second == {
+        "model": "granite4:3b",
+        "messages": second["messages"],
+        "stream": False,
+        "options": {"temperature": 0},
+    }
+    assert [len(chat["messages"]) for chat in (first, second)] == [1, 1]
+    assert {chat["messages"][0]["role"] for chat in (first, second)} == {"user"}
+
+
 @pytest.mark.parametrize(
     "start, end, shown",
     [(0, 3, "1-3"), (-4, 2, "1-2"), (10, 99, "10-12"), (12, 12, "12-12")],
@@ -155,7 +178,9 @@ def test_ollama_http_error_mid_search(run, ready, doc):
     ready.replies = [(500, "model runner crashed")]
     code, _out, err = run("search", doc, "q")
     assert code == EXIT_ERROR
-    assert err == "md-ask: Ollama answered 500 model runner crashed\n"
+    assert err == (
+        f"md-ask: Ollama at {ready.host} refused the chat: 500 model runner crashed\n"
+    )
 
 
 def test_model_that_cannot_chat(run, ready, doc):
@@ -165,17 +190,17 @@ def test_model_that_cannot_chat(run, ready, doc):
     assert code == EXIT_ERROR
     assert out == ""
     assert err == (
-        'md-ask: Ollama answered 400 "all-minilm:latest" does not support chat\n'
+        f"md-ask: Ollama at {ready.host} refused the chat: "
+        '400 "all-minilm:latest" does not support chat\n'
     )
 
 
 def test_chat_reply_without_content(run, ready, doc):
-    """A reply with no message content is a runtime failure naming the address."""
+    """A reply with no message content is a runtime failure."""
     ready.replies = [{"done": True}]
     code, _out, err = run("search", doc, "q")
     assert code == EXIT_ERROR
-    lost = f"md-ask: lost Ollama at {ollama_api.base_url()} mid-search:"
-    assert err.startswith(lost)
+    assert err == "md-ask: ollama-turn sent a reply md-ask cannot read\n"
 
 
 @pytest.mark.parametrize(
@@ -200,12 +225,26 @@ def test_file_with_no_headings(run, ready, tmp_path):
 
 
 def test_file_not_utf8(run, ready, tmp_path):
-    """Bytes that are not UTF-8 are a readiness error naming the file."""
-    path = tmp_path / "latin.md"
-    path.write_bytes(b"# Caf\xe9\n")
-    code, _out, err = run("search", str(path), "q")
+    """A byte that is never UTF-8 stops the search with md-outline's line, before any chat."""
+    path = tmp_path / "bad.md"
+    path.write_bytes(b"# Title \xff\n")
+    code, out, err = run("search", str(path), "q")
     assert code == EXIT_ERROR
-    assert "latin.md" in err
+    assert out == ""
+    assert err == f"md-ask: md-outline: {path} is not UTF-8 text (line 1)\n"
+    assert ready.chats == []
+
+
+def test_file_in_utf8_keeps_its_accents(run, ready, tmp_path):
+    """UTF-8 text beyond ASCII reaches the model as it is in the file."""
+    path = tmp_path / "cafe.md"
+    path.write_text("# Caf\u00e9\n", encoding="utf-8")
+    ready.replies = [pick(1, 1), "ok"]
+    code, out, _err = run("search", str(path), "q")
+    assert code == EXIT_OK
+    assert out.endswith(f"{path} lines 1-1\n")
+    assert "# Caf\u00e9" in ready.chats[0]["messages"][0]["content"]
+    assert "# Caf\u00e9" in ready.chats[1]["messages"][0]["content"]
 
 
 def test_search_only_reads(run, ready, doc):
@@ -214,3 +253,71 @@ def test_search_only_reads(run, ready, doc):
     ready.replies = [pick(5, 9), "ok"]
     run("search", doc, "q")
     assert (Path(doc).read_bytes(), os.stat(doc).st_mtime_ns) == before
+
+
+def test_command_not_on_path(run, ready, doc, monkeypatch, tmp_path):
+    """md-outline or md-lines missing from PATH is a readiness error, before any chat.
+
+    PATH holds ollama-turn alone, since the model list is read first.
+    """
+    (tmp_path / "ollama-turn").symlink_to(shutil.which("ollama-turn"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    code, _out, err = run("search", doc, "q")
+    assert code == EXIT_ERROR
+    assert err == "md-ask: search needs md-outline 0.2.2 or later: not on PATH\n"
+    assert ready.chats == []
+
+
+def test_failed_md_lines_relays_its_error_line(doc):
+    """A failed md-lines run reaches the user as its error line, not its usage."""
+    with pytest.raises(RuntimeFailure) as failure:
+        tools.read_lines(doc, 99, 99)
+    assert (
+        str(failure.value) == "md-lines failed: md-lines: error: the file has 12 lines"
+    )
+
+
+@pytest.mark.parametrize(
+    "name, old, needed",
+    [
+        ("md-outline", "0.2.1", "0.2.2"),
+        ("md-lines", "0.1.0", "0.1.1"),
+        ("ollama-turn", "0.0.9", "0.1.0"),
+    ],
+)
+def test_command_too_old(stub, name, old, needed):
+    """A command below its floor is a readiness error naming both versions."""
+    stub(name, f"{name} {old}")
+    with pytest.raises(ReadinessError) as refusal:
+        tools.check_commands()
+    assert str(refusal.value) == (
+        f"search needs {name} {needed} or later: found {old}, too old"
+    )
+
+
+def test_command_version_unreadable(stub):
+    """A version line md-ask cannot read is refused, not guessed at."""
+    stub("md-lines", "md-lines dev")
+    with pytest.raises(ReadinessError) as refusal:
+        tools.check_commands()
+    assert (
+        str(refusal.value)
+        == "search needs md-lines 0.1.1 or later: no readable version"
+    )
+
+
+def test_newer_command_passes(stub):
+    """A command past its floor, a dev build included, is accepted."""
+    stub("md-outline", "md-outline 0.10.0.dev1")
+    tools.check_commands()
+
+
+def test_search_refuses_an_old_command(run, ready, doc, stub):
+    """A search with md-outline too old stops before any chat."""
+    stub("md-outline", "md-outline 0.2.1")
+    code, _out, err = run("search", doc, "q")
+    assert code == EXIT_ERROR
+    assert (
+        err == "md-ask: search needs md-outline 0.2.2 or later: found 0.2.1, too old\n"
+    )
+    assert ready.chats == []

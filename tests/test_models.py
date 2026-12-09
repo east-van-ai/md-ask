@@ -1,12 +1,12 @@
 """`models` against a stand-in Ollama: the page's listing, and --set."""
 
 import json
+import os
 import socket
 import time
 
 import pytest
 
-from md_ask import ollama as ollama_api
 from md_ask import settings
 from md_ask.cli import EXIT_ERROR, EXIT_OK
 
@@ -64,7 +64,7 @@ def test_page_ollama_down(run):
     code, out, err = run("models")
     assert code == EXIT_OK
     assert listing(out) == (
-        f"  cannot reach Ollama at {ollama_api.base_url()}. Is it running? "
+        f"  cannot reach Ollama at {os.environ['OLLAMA_HOST']}. Is it running? "
         "OLLAMA_HOST sets the address.\n"
     )
     assert out.startswith("        md-ask -- models\n")
@@ -97,25 +97,30 @@ def test_page_bad_settings_file(run, ollama, content, message):
 
 
 def test_page_does_not_wait_on_a_silent_ollama(run, monkeypatch):
-    """A server that accepts and never answers holds the page for the timeout only."""
+    """A server that accepts and never answers holds the page for ollama-turn's 3 seconds."""
     silent = socket.socket()
     silent.bind(("127.0.0.1", 0))
     silent.listen(1)
     monkeypatch.setenv("OLLAMA_HOST", f"http://127.0.0.1:{silent.getsockname()[1]}")
-    monkeypatch.setattr(ollama_api, "LIST_TIMEOUT", 0.2)
     started = time.monotonic()
     try:
         code, out, _err = run("models")
     finally:
         silent.close()
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 5
     assert code == EXIT_OK
     assert listing(out).startswith("  cannot reach Ollama at")
 
 
-def test_list_timeout_is_three_seconds():
-    """The model list waits 3 seconds at most."""
-    assert ollama_api.LIST_TIMEOUT == 3
+def test_page_without_ollama_turn(run, monkeypatch, tmp_path):
+    """With ollama-turn off PATH, the page still prints, saying so in the listing."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    code, out, err = run("models")
+    assert code == EXIT_OK
+    assert listing(out) == (
+        "  ollama-turn is not on PATH, and md-ask runs it for the model list\n"
+    )
+    assert err == ""
 
 
 # --set MODEL.
@@ -188,6 +193,17 @@ def test_set_with_ollama_down(run):
     assert not settings.path().exists()
 
 
+def test_set_without_ollama_turn(run, monkeypatch, tmp_path):
+    """--set with ollama-turn off PATH fails before saving anything."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    code, _out, err = run("models", "--set", "granite4:3b")
+    assert code == EXIT_ERROR
+    assert err == (
+        "md-ask: ollama-turn is not on PATH, and md-ask runs it for the model list\n"
+    )
+    assert not settings.path().exists()
+
+
 def test_set_with_a_bad_settings_file(run, ollama):
     """A settings file that is not JSON is refused, and left as it was."""
     ollama.models = ["granite4:3b"]
@@ -231,26 +247,3 @@ def test_settings_path_falls_back(monkeypatch, tmp_path, set_empty):
         monkeypatch.delenv("XDG_CONFIG_HOME")
     monkeypatch.setenv("HOME", str(tmp_path))
     assert settings.path() == tmp_path / ".config" / "md-ask" / "config.json"
-
-
-@pytest.mark.parametrize(
-    "value, url",
-    [
-        (None, "http://localhost:11434"),
-        ("", "http://localhost:11434"),
-        ("127.0.0.1", "http://127.0.0.1:11434"),
-        ("myhost:9000", "http://myhost:9000"),
-        ("http://myhost", "http://myhost:80"),
-        ("https://myhost", "https://myhost:443"),
-        ("https://myhost:8443/", "https://myhost:8443"),
-        ("[::1]", "http://[::1]:11434"),
-        ("[::1]:9000", "http://[::1]:9000"),
-    ],
-)
-def test_ollama_host(monkeypatch, value, url):
-    """OLLAMA_HOST is filled in as Ollama's own CLI fills it."""
-    if value is None:
-        monkeypatch.delenv("OLLAMA_HOST")
-    else:
-        monkeypatch.setenv("OLLAMA_HOST", value)
-    assert ollama_api.base_url() == url

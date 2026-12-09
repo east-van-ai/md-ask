@@ -65,7 +65,10 @@ COMMANDS = {
         lambda paths, parsed: cli_models.run(parsed),
     ),
     "search": Command(
-        lambda: command_page(cli_search, args.add_search),
+        lambda: (
+            f"{command_page(cli_search, args.add_search)}\n\n"
+            f"{cli_search.needs_on_path()}"
+        ),
         cli_search.USAGE,
         cli_search.SLOTS,
         lambda paths, parsed: cli_search.run(*paths, parsed),

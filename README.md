@@ -20,7 +20,7 @@ So md-ask holds the plan, and the model makes one choice at a time:
 2. The model reads the outline and the question, and picks a line range.
    Its reply is held to a small JSON shape, a start and an end, so there
    is nothing to guess at.
-3. md-ask reads those lines from the file.
+3. md-lines reads those lines from the file.
 4. The model answers from that text and nothing else.
 
 Headings are the chunks, and the outline is the index. No embeddings, no
@@ -56,10 +56,15 @@ safe to point at anything.
 
 ## Install
 
-It runs on the Python 3.9 a Mac ships with. Its one dependency is
-md-outline. Install it as a command with uv:
+It runs on the Python 3.9 a Mac ships with. It leans on three small
+commands: md-outline for the outline, md-lines for the lines, and
+ollama-turn for Ollama. Install all four as commands with uv, which fetches
+the Python each one needs:
 
 ```bash
+uv tool install md-outline
+uv tool install git+https://github.com/east-van-ai/md-lines
+uv tool install git+https://github.com/east-van-ai/ollama-turn
 uv tool install git+https://github.com/east-van-ai/md-ask
 ```
 

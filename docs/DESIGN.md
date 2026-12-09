@@ -10,7 +10,7 @@ The host holds the plan. The model makes one choice per call.
 1. md-ask runs md-outline on the file. Each heading comes back with the line
    range its section covers.
 2. The model reads the outline and the question, and picks a line range.
-3. md-ask reads those lines from the file.
+3. md-lines reads those lines from the file.
 4. The model answers from those lines alone.
 
 A 3B or 4B model handed tools mostly makes one call and stops. It does not
@@ -56,10 +56,14 @@ ask Ollama for more than this one case needs.
 
 In a probe of eight questions over two long design docs, granite4:3b picked
 the right range seven times out of eight. Its miss still answered right,
-because the section it picked also named the answer. Across the four 3B to
-4B models tried, every wrong answer came from a wrong range. Given the
-right lines, every model answered correctly. So the pick is where accuracy
-is won or lost, and the probe's prompts carry over word for word.
+because the section it picked also named the answer. Across the four
+Ollama models tried, every wrong answer came from a wrong range. So the
+pick is where most of the accuracy is won or lost, and the probe's prompts
+carry over word for word.
+
+Apple's on-device model breaks the pattern once. Given the right lines, it
+misread a table and answered wrong. The pick still decides most of its
+score, but the answer step is not free for every model.
 
 Eight questions over two documents is thin. A file with flat or very deep
 headings may score worse.
@@ -71,15 +75,28 @@ headings may score worse.
   file, and only `models --set` writes it.
 - **Ollama is the only engine.**
 - **Ollama is at `http://localhost:11434`,** where it listens out of the
-  box. `OLLAMA_HOST` moves it, as it moves Ollama's own command. A missing
-  scheme or port is filled in as Ollama fills it. The address is never a
+  box. `OLLAMA_HOST` moves it, as it moves Ollama's own command. ollama-turn
+  reads it, and md-ask holds no address of its own. The address is never a
   setting, so md-ask and Ollama cannot disagree about where Ollama is.
 - **Python 3.9, the `/usr/bin/python3` a Mac ships with.** md-ask runs
-  where a small model runs, on an ordinary Mac, with nothing else to
-  install first. The standard library covers HTTP, JSON, and the command
-  line.
-- **One dependency: md-outline.** Its outline format is a contract in that
-  project, so md-ask relies on it without parsing around it.
+  where a small model runs, on an ordinary Mac. The standard library
+  covers JSON, processes, and the command line.
+- **Three commands: md-outline, md-lines, and ollama-turn.** md-ask runs
+  them on PATH and imports none, so it has no Python dependency.
+  ollama-turn speaks to Ollama, for the model list and both turns of a
+  search. It runs on its own Python, so md-ask's floor stays at 3.9. Each
+  tool is used the way a person uses it, and a missing one is named before
+  the first chat.
+- **Each command has a minimum version.** md-ask reads `--version` before a
+  search and refuses one that is older. A minimum is the first release with
+  behaviour md-ask relies on, such as md-outline and md-lines refusing a
+  file that is not UTF-8. An older install still runs, and that refusal
+  would quietly go. The bare `search` page lists all three, each with its
+  minimum and what md-ask found, so the state is visible before a search.
+- **The outline is a contract in md-outline.** md-ask relies on it without
+  parsing around it. A section runs to the file's last line when no heading
+  follows, so the largest end in the outline is the line count. A pick is
+  clamped to it, and md-lines reads the same lines md-outline numbered.
 
 ## Settings
 
@@ -123,7 +140,8 @@ a silent Ollama holds the page only briefly.
 
 - **0:** success, and documentation. The `models` page exits 0 whatever
   Ollama's state.
-- **1:** md-ask's own error. An argument is missing or stray, Ollama is not
+- **1:** md-ask's own error. An argument is missing or stray, a command
+  md-ask runs is missing or older than its minimum, Ollama is not
   reachable when a command needs it, the model to set is not one Ollama
   has, no model is chosen or Ollama no longer has it, the settings file
   cannot be read or written, the file cannot be read or has no headings,

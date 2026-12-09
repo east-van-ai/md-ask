@@ -32,6 +32,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e . --group dev
 
+      - name: Install md-outline and md-lines
+        # search runs both as commands, and the tests run the real ones
+        run: pip install md-outline git+https://github.com/east-van-ai/md-lines
+
+      # ollama-turn needs Python 3.14, so uv installs it as a tool with its own
+      - uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install ollama-turn
+        run: |
+          uv tool install git+https://github.com/east-van-ai/ollama-turn
+          ollama-turn version
+
       - name: Run tests
         run: pytest
 

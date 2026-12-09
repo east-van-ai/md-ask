@@ -1,6 +1,7 @@
 """Shared fixtures: running md-ask, a stand-in Ollama, and a private settings home."""
 
 import json
+import shutil
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -111,3 +112,28 @@ def ollama(monkeypatch):
     yield fake
     fake.server.shutdown()
     fake.server.server_close()
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    """Return a function that swaps one command on PATH for a stand-in.
+
+    PATH becomes one directory holding the real md-outline, md-lines, and
+    ollama-turn as links. `stub(NAME, LINE)` replaces NAME with a script
+    printing LINE, and `stub(NAME, None)` removes it.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("md-outline", "md-lines", "ollama-turn"):
+        (bin_dir / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    def swap(name, line):
+        """Replace NAME on PATH with a script printing LINE, or remove it for None."""
+        target = bin_dir / name
+        target.unlink()
+        if line is not None:
+            target.write_text(f"#!/bin/sh\necho '{line}'\n")
+            target.chmod(0o755)
+
+    return swap
